@@ -91,10 +91,23 @@ class PayloadRepository(private val context: Context) {
     }
 
     private fun resolveMainCommit(): String {
-        val response = downloadBytes(COMMIT_API_URL, MAX_COMMIT_RESPONSE_BYTES)
-        val commit = JSONObject(response.toString(Charsets.UTF_8))
-            .getJSONObject("object")
-            .getString("sha")
+        val response = try {
+            downloadBytes(COMMIT_API_URL, MAX_COMMIT_RESPONSE_BYTES)
+        } catch (_: Exception) {
+            // Unauthenticated api.github.com calls are limited to 60/hour and
+            // return HTTP 403 once exhausted; the public commits Atom feed is
+            // not subject to that API quota.
+            downloadBytes(ATOM_FEED_URL, MAX_ATOM_RESPONSE_BYTES)
+        }
+        val text = response.toString(Charsets.UTF_8)
+        val commit = if (text.trimStart().startsWith("{")) {
+            JSONObject(text)
+                .optJSONObject("object")
+                ?.optString("sha")
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            Regex("Grit::Commit/([0-9a-f]{40})").find(text)?.groupValues?.get(1)
+        } ?: error(context.getString(R.string.repo_commit_invalid))
         require(commit.matches(Regex("[0-9a-f]{40}"))) { context.getString(R.string.repo_commit_invalid) }
         return commit
     }
@@ -148,6 +161,9 @@ class PayloadRepository(private val context: Context) {
             "https://raw.githubusercontent.com/BLAndroidGIT/Root-My-Galaxy-Payloads/main/",
         )
         private const val MAX_COMMIT_RESPONSE_BYTES = 16 * 1024
+        private const val ATOM_FEED_URL =
+            "https://github.com/RCExtra/Root-My-Galaxy-Payloads/commits/main.atom"
+        private const val MAX_ATOM_RESPONSE_BYTES = 256 * 1024
         private const val MAX_MANIFEST_BYTES = 256 * 1024
     }
 }
